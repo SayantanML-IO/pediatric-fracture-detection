@@ -1,0 +1,37 @@
+# Raw data — never commit (too large, PHI risk)
+data/raw/
+data/processed/
+data/splits/
+
+# Model weights
+model_registry/
+
+# Logs and outputs
+logs/
+outputs/
+mlruns/
+
+# uv
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# VS Code
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Environment
+.env
+*.env

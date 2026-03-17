@@ -1,0 +1,77 @@
+==============================
+GRAZPEDWRI — dataset.csv
+==============================
+﻿filestem,patient_id,study_number,timehash,gender,age,laterality,projection,initial_exam,ao_classification,cast,diagnosis_uncertain,osteopenia,fracture_visible,metal,pixel_spacing,device_manufacturer
+0001_1297860395_01_WRI-L1_M014,1,1,1297860395,M,14.1,L,1,1,23r-M/2.1,,,,,,0.144,Siemens
+0001_1297860435_01_WRI-L2_M014,1,1,1297860435,M,14.1,L,2,1,23r-M/2.1,,,,1,,0.144,Siemens
+
+--- GRAZ sample label file ---
+0001_1297860395_01_WRI-L1_M014.txt
+0001_1297860435_01_WRI-L2_M014.txt
+0002_0354485735_01_WRI-R1_F012.txt
+
+--- GRAZ label file content sample ---
+8 0.05668 0.837689 0.109312 0.088033
+==============================
+FRACATLAS — dataset.csv
+==============================
+image_id,hand,leg,hip,shoulder,mixed,hardware,multiscan,fractured,fracture_count,frontal,lateral,oblique
+IMG0000000.jpg,0,1,0,0,0,0,1,0,0,1,1,0
+IMG0000001.jpg,0,1,0,0,0,0,1,0,0,1,1,0
+
+--- FRACATLAS Utilities CSVs ---
+image_id
+IMG0000019.jpg
+IMG0000025.jpg
+
+--- FRACATLAS sample label file content ---
+IMG0000000.txt
+IMG0000001.txt
+IMG0000002.txt
+
+
+==============================
+PEDIASHF — folder contents
+==============================
+--- 01.train sample filenames ---
+train_1000.jpg
+train_1001.jpg
+train_1002.jpg
+train_1003.jpg
+train_1004.jpg
+
+--- 02.train_txt sample label ---
+0 0.500914 0.592927 0.144466 0.202599
+
+--- 03.validation sample filenames ---
+validation_1000.jpg
+validation_1001.jpg
+validation_1002.jpg
+validation_1003.jpg
+validation_1004.jpg
+
+--- Any CSV in PediaSHF ---
+data/raw/pediashf/PediaSHF-DX/04.yolov11/runs/conv/C3k2-GhostModule7/.ipynb_checkpoints/results-checkpoint.csv
+data/raw/pediashf/PediaSHF-DX/04.yolov11/runs/conv/C3k2-GhostModule7/._results.csv
+data/raw/pediashf/PediaSHF-DX/04.yolov11/runs/conv/C3k2-GhostModule7/results.csv
+
+==============================
+PEDIURF — CSVs
+==============================
+Category,Separate folders labeled,Gender,Age
+Distal ulna and radius fractures,028385201403200413,female,Y12
+Distal ulna and radius fractures,039163201410250466,male,Y11
+
+63478201302170280,Separate folders labeled,Gender,Age
+Distal ulna and radius fractures,052311201308260002,male,Y10
+Distal ulna and radius fractures,101437201610300537,male,Y8
+
+--- PediURF folder class names ---
+Distal ulna and radius fractures
+Midshaft ulna and radius fractures
+Proximal ulna and radius fractures
+
+--- PediURF sample image path ---
+data/raw/pediurf/29998954/PediURF/train/Midshaft ulna and radius fractures/257577201411210265/side.jpg
+data/raw/pediurf/29998954/PediURF/train/Midshaft ulna and radius fractures/257577201411210265/front.jpg
+data/raw/pediurf/29998954/PediURF/train/Midshaft ulna and radius fractures/340628201611210356/side.jpg
