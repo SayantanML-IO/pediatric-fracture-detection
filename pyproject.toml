@@ -3,4 +3,9 @@ name = "fracture-detection"
 version = "0.1.0"
 description = "Add your description here"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "numpy>=2.2.6",
+    "pandas>=2.3.3",
+    "rich>=14.3.3",
+    "scikit-learn>=1.7.2",
+]
