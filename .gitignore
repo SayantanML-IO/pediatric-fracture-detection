@@ -35,3 +35,5 @@ Thumbs.db
 # Environment
 .env
 *.env
+ls_images/
+pediurf_batch1*
