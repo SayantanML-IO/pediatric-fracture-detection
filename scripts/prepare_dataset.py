@@ -6,35 +6,44 @@ Pediatric Fracture Detection System — Sprint 1: Data Foundation
 PURPOSE
 -------
 Reads GRAZPEDWRI-DX, FracAtlas, and PediaSHF-DX raw datasets,
-normalises all YOLO labels to a unified class schema, splits images
-into train/val/test by fracture status, hard-links images and writes
-label files into data/processed/, and writes manifest CSVs + YOLO
-dataset.yaml files into data/splits/.
+normalises all YOLO labels to a unified single-class schema,
+splits images into balanced train/val/test sets, hard-links
+images and writes label files into data/processed/, and writes
+manifest CSVs + YOLO dataset.yaml files into data/splits/.
+
+CLASS REMAPPING DECISIONS (data-driven)
+----------------------------------------
+GRAZPEDWRI originally has 8 annotation classes (0-7) plus text (8).
+Investigation showed only 135 of 9,480 fractured images have a
+class 0 (fracture line) annotation. The remaining 9,345 are annotated
+with indirect fracture signs: soft_tissue (3), periosteal_reaction (1),
+vascular (6), metal (5), etc.
+
+Decision: remap ALL GRAZPEDWRI classes 0-7 → class 0 (fracture).
+Rationale: every annotation exists because of a fracture. Radiologists
+drew those boxes specifically to indicate fracture-related findings.
+Remapping gives 24,270 bounding boxes vs 445 — 54x more training signal.
+
+FracAtlas: class 0 = fracture only — no remapping needed.
+PediaSHF:  class 0 = fracture only — no remapping needed.
+Text (class 8 in GRAZPEDWRI): stripped always — burned-in film annotation.
+
+FINAL SCHEMA: nc=1, class 0 = fracture (both wrist and elbow models)
 
 SPLIT STRATEGY
 --------------
 For each region (wrist, elbow) independently:
-    1. Collect all fractured images  -> split 70/15/15
-    2. Collect all negative images   -> split 70/15/15
-    3. Merge both groups             -> balanced train / val / test
+    1. Collect images WITH any annotation  → split 70/15/15
+    2. Collect images WITHOUT annotations  → split 70/15/15
+    3. Merge → guaranteed balanced train/val/test
 
-Image-level split. No patient-level grouping.
+Image-level split. No patient grouping.
 
 REGIONS
 -------
-WRIST : GRAZPEDWRI all 20,327 + FracAtlas hand 1,538
-        Forearm merged into wrist — only 119 forearm fracture
-        annotations in GRAZPEDWRI, insufficient for separate model.
-
+WRIST : GRAZPEDWRI 20,327 + FracAtlas hand 1,538
 ELBOW : PediaSHF 2,015 annotated + 8,310 hard negatives
-
-FOREARM: DROPPED — insufficient data.
-
-MODEL (locked)
---------------
-Both regions use YOLOv11-Seg.
-Wrist  : fine-tune from official YOLOv11-Seg COCO pretrained weights.
-Elbow  : fine-tune from PediaSHF authors weights (0.96 precision baseline).
+FOREARM: DROPPED (Phase 2 — needs radiologist annotation of PediURF)
 
 USAGE
 -----
@@ -43,36 +52,6 @@ USAGE
     uv run python scripts/prepare_dataset.py --audit-only
     uv run python scripts/prepare_dataset.py --force
     uv run python scripts/prepare_dataset.py --no-hardlink
-
-VERIFIED GROUND TRUTH (March 2026)
------------------------------------
-GRAZPEDWRI:
-    CSV columns: filestem, patient_id, gender, age, fracture_visible
-    fracture_visible is 1.0 or NaN — read as float then compare.
-    Label class 8 = text -> strip, never train on it.
-
-FracAtlas:
-    CSV columns: image_id, hand, leg, hip, shoulder, fractured
-    Images in images/Fractured/ and images/Non_fractured/
-    hand == 1 -> wrist only.
-
-PediaSHF:
-    No CSV. Patient ID from filename stem (train_1000 -> 1000).
-    01.train/ + 02.train_txt/ -> annotated elbow images
-    03.validation/ -> unannotated elbow images (hard negatives)
-    04.yolov11/ -> IGNORE
-
-UNIFIED CLASS SCHEMA
---------------------
-    0  fracture
-    1  periosteal_reaction
-    2  bone_anomaly
-    3  soft_tissue
-    4  foreign_body
-    5  metal
-    6  vascular
-    7  no_finding
-    STRIP: 8 text
 """
 
 from __future__ import annotations
@@ -140,35 +119,30 @@ PEDIASHF_TRAIN_LBLS  = PEDIASHF_ROOT / "02.train_txt"
 PEDIASHF_VAL_IMGS    = PEDIASHF_ROOT / "03.validation"
 
 # =============================================================================
-# UNIFIED CLASS SCHEMA
+# CLASS SCHEMA
+# nc=1 for both models — everything is class 0 (fracture)
 # =============================================================================
 
-UNIFIED_CLASSES: Dict[int, str] = {
-    0: "fracture",
-    1: "periosteal_reaction",
-    2: "bone_anomaly",
-    3: "soft_tissue",
-    4: "foreign_body",
-    5: "metal",
-    6: "vascular",
-    7: "no_finding",
-}
-UNIFIED_CLASS_IDS: Dict[str, int] = {v: k for k, v in UNIFIED_CLASSES.items()}
+NC = 1
+CLASS_NAMES = {0: "fracture"}
 
-GRAZ_CLASS_MAP: Dict[int, str] = {
-    0: "fracture",
-    1: "periosteal_reaction",
-    2: "bone_anomaly",
-    3: "soft_tissue",
-    4: "foreign_body",
-    5: "metal",
-    6: "vascular",
-    7: "no_finding",
-    8: "text",      # stripped — never trained on
+# GRAZPEDWRI raw classes 0-7 all remap to 0 (fracture)
+# Class 8 (text) is stripped entirely
+GRAZ_REMAP: Dict[int, Optional[int]] = {
+    0: 0,   # fracture            → fracture
+    1: 0,   # periosteal_reaction → fracture (indirect sign)
+    2: 0,   # bone_anomaly        → fracture (indirect sign)
+    3: 0,   # soft_tissue         → fracture (indirect sign)
+    4: 0,   # foreign_body        → fracture (indirect sign)
+    5: 0,   # metal               → fracture (indirect sign)
+    6: 0,   # vascular            → fracture (indirect sign)
+    7: None, # no_finding          → STRIP (not a fracture sign)
+    8: None, # text               → STRIP (burned-in film annotation)
 }
-FRACATLAS_CLASS_MAP: Dict[int, str] = {0: "fracture"}
-PEDIASHF_CLASS_MAP:  Dict[int, str] = {0: "fracture"}
-STRIP_CLASSES:       set            = {"text"}
+
+# FracAtlas and PediaSHF already use class 0 = fracture
+FRACATLAS_REMAP: Dict[int, Optional[int]] = {0: 0}
+PEDIASHF_REMAP:  Dict[int, Optional[int]] = {0: 0}
 
 # =============================================================================
 # SPLIT RATIOS
@@ -192,15 +166,15 @@ class ImageRecord:
     Attributes
     ----------
     image_path     : Absolute path to source image.
-    label_path     : Absolute path to YOLO label. None = hard negative.
+    label_path     : Absolute path to source YOLO label. None = hard negative.
     patient_id     : Dataset-prefixed identifier (informational only).
     age            : Patient age. None if unavailable.
     gender         : 'M' or 'F'. None if unavailable.
     body_part      : 'wrist' | 'elbow'
-    fractured      : 1 if fracture annotation present, else 0.
+    has_annotation : True if any valid annotation after remapping.
     dataset_source : 'grazpedwri' | 'fracatlas' | 'pediashf'
     split          : 'train' | 'val' | 'test'. None until assigned.
-    annotations    : List of [unified_class_id, cx, cy, w, h].
+    annotations    : List of [0, cx, cy, w, h] — all class 0.
     """
     image_path:     Path
     label_path:     Optional[Path]
@@ -208,7 +182,7 @@ class ImageRecord:
     age:            Optional[float]
     gender:         Optional[str]
     body_part:      str
-    fractured:      int
+    has_annotation: bool
     dataset_source: str
     split:          Optional[str]     = None
     annotations:    List[List[float]] = field(default_factory=list)
@@ -220,29 +194,26 @@ class ImageRecord:
 
 def parse_label_file(
     label_path: Optional[Path],
-    class_map:  Dict[int, str],
+    remap:      Dict[int, Optional[int]],
 ) -> Tuple[List[List[float]], bool]:
     """
-    Parse a YOLO .txt label file and remap to unified class schema.
-
-    Strips classes in STRIP_CLASSES (e.g. burned-in text annotations).
-    Skips malformed lines silently.
+    Parse a YOLO .txt label file and remap all classes.
 
     Parameters
     ----------
     label_path : Path to .txt file. None or missing -> empty result.
-    class_map  : Raw class ID -> class name for this dataset.
+    remap      : {raw_class_id: output_class_id or None to strip}
 
     Returns
     -------
-    annotations  : List of [unified_class_id, cx, cy, w, h].
-    has_fracture : True if any annotation maps to 'fracture'.
+    annotations  : List of [output_class_id, cx, cy, w, h].
+    has_annotation : True if any annotation survived remapping.
     """
-    annotations:  List[List[float]] = []
-    has_fracture: bool = False
+    annotations:    List[List[float]] = []
+    has_annotation: bool = False
 
     if label_path is None or not label_path.exists():
-        return annotations, has_fracture
+        return annotations, has_annotation
 
     with open(label_path, "r", encoding="utf-8") as fh:
         for line_no, raw in enumerate(fh, start=1):
@@ -262,17 +233,16 @@ def parse_label_file(
                 continue
             if not all(0.0 <= v <= 1.0 for v in (cx, cy, w, h)):
                 continue
-            class_name = class_map.get(raw_id)
-            if class_name is None or class_name in STRIP_CLASSES:
-                continue
-            unified_id = UNIFIED_CLASS_IDS.get(class_name)
-            if unified_id is None:
-                continue
-            annotations.append([float(unified_id), cx, cy, w, h])
-            if class_name == "fracture":
-                has_fracture = True
 
-    return annotations, has_fracture
+            # Apply remap — None means strip this annotation
+            out_id = remap.get(raw_id)
+            if out_id is None:
+                continue
+
+            annotations.append([float(out_id), cx, cy, w, h])
+            has_annotation = True
+
+    return annotations, has_annotation
 
 
 # =============================================================================
@@ -307,8 +277,9 @@ def parse_grazpedwri() -> List[ImageRecord]:
     """
     Parse all GRAZPEDWRI-DX images.
 
-    All images -> body_part='wrist' (forearm merged in).
-    fracture_visible column is read as float (1.0 = fractured, NaN = not).
+    All images → body_part='wrist' (forearm merged in).
+    All annotation classes 0-7 → class 0 (fracture).
+    Class 8 (text) stripped.
 
     Returns
     -------
@@ -321,7 +292,7 @@ def parse_grazpedwri() -> List[ImageRecord]:
         sys.exit(1)
 
     df = pd.read_csv(GRAZ_CSV)
-    required = {"filestem", "patient_id", "gender", "age", "fracture_visible"}
+    required = {"filestem", "patient_id", "gender", "age"}
     missing  = required - set(df.columns)
     if missing:
         log.error("GRAZPEDWRI CSV missing columns: %s", missing)
@@ -332,7 +303,6 @@ def parse_grazpedwri() -> List[ImageRecord]:
 
     records:        List[ImageRecord] = []
     missing_images: int = 0
-    missing_labels: int = 0
 
     with Progress(
         SpinnerColumn(),
@@ -354,16 +324,7 @@ def parse_grazpedwri() -> List[ImageRecord]:
                 continue
 
             lbl_path = label_index.get(stem_key)
-            if lbl_path is None:
-                missing_labels += 1
-
-            annotations, _ = parse_label_file(lbl_path, GRAZ_CLASS_MAP)
-
-            # fracture_visible is float 1.0 or NaN
-            try:
-                fractured = 1 if int(float(row["fracture_visible"])) == 1 else 0
-            except (ValueError, TypeError):
-                fractured = 0
+            annotations, has_annotation = parse_label_file(lbl_path, GRAZ_REMAP)
 
             try:
                 age = float(row["age"])
@@ -381,14 +342,16 @@ def parse_grazpedwri() -> List[ImageRecord]:
                 age            = age,
                 gender         = gender,
                 body_part      = "wrist",
-                fractured      = fractured,
+                has_annotation = has_annotation,
                 dataset_source = "grazpedwri",
                 annotations    = annotations,
             ))
 
     log.info(
-        "GRAZPEDWRI: %d records | %d missing images | %d missing labels",
-        len(records), missing_images, missing_labels,
+        "GRAZPEDWRI: %d records | %d with annotations | %d missing images",
+        len(records),
+        sum(1 for r in records if r.has_annotation),
+        missing_images,
     )
     return records
 
@@ -400,9 +363,7 @@ def parse_grazpedwri() -> List[ImageRecord]:
 def parse_fracatlas() -> List[ImageRecord]:
     """
     Parse FracAtlas — hand/wrist images only.
-
-    hand == 1 -> wrist.
-    No patient ID -> split assigned during two-group split with other wrist images.
+    Class 0 = fracture — no remapping needed.
 
     Returns
     -------
@@ -457,9 +418,8 @@ def parse_fracatlas() -> List[ImageRecord]:
                 missing_images += 1
                 continue
 
-            lbl_path       = label_index.get(stem_key)
-            annotations, _ = parse_label_file(lbl_path, FRACATLAS_CLASS_MAP)
-            fractured      = int(row.get("fractured", 0))
+            lbl_path               = label_index.get(stem_key)
+            annotations, has_ann   = parse_label_file(lbl_path, FRACATLAS_REMAP)
 
             records.append(ImageRecord(
                 image_path     = img_path,
@@ -468,9 +428,8 @@ def parse_fracatlas() -> List[ImageRecord]:
                 age            = None,
                 gender         = None,
                 body_part      = "wrist",
-                fractured      = fractured,
+                has_annotation = has_ann,
                 dataset_source = "fracatlas",
-                split          = None,      # included in two-group split
                 annotations    = annotations,
             ))
 
@@ -497,10 +456,8 @@ def parse_pediashf() -> List[ImageRecord]:
     """
     Parse PediaSHF-DX — elbow images.
 
-    01.train/ annotated    -> fractured or non-fractured based on label
-    03.validation/ images  -> hard negatives (fractured=0, no label)
-
-    All records split=None — two-group split applied later.
+    01.train/ annotated    → fractured or negative based on label content
+    03.validation/ images  → hard negatives (no labels)
 
     Returns
     -------
@@ -530,10 +487,10 @@ def parse_pediashf() -> List[ImageRecord]:
         task = progress.add_task("", total=len(train_imgs))
         for img_path in train_imgs:
             progress.advance(task)
-            stem_key              = img_path.stem.lower()
-            patient_id            = _pediashf_patient_id(img_path.stem)
-            lbl_path              = label_index.get(stem_key)
-            annotations, has_frac = parse_label_file(lbl_path, PEDIASHF_CLASS_MAP)
+            stem_key   = img_path.stem.lower()
+            patient_id = _pediashf_patient_id(img_path.stem)
+            lbl_path   = label_index.get(stem_key)
+            annotations, has_ann = parse_label_file(lbl_path, PEDIASHF_REMAP)
 
             records.append(ImageRecord(
                 image_path     = img_path,
@@ -542,13 +499,12 @@ def parse_pediashf() -> List[ImageRecord]:
                 age            = None,
                 gender         = None,
                 body_part      = "elbow",
-                fractured      = 1 if has_frac else 0,
+                has_annotation = has_ann,
                 dataset_source = "pediashf",
-                split          = None,
                 annotations    = annotations,
             ))
 
-    # Unannotated validation images -> hard negatives
+    # Unannotated validation images → hard negatives
     val_imgs = [
         p for p in sorted(PEDIASHF_VAL_IMGS.rglob("*"))
         if p.suffix.lower() in (".jpg", ".jpeg", ".png")
@@ -571,18 +527,14 @@ def parse_pediashf() -> List[ImageRecord]:
                 age            = None,
                 gender         = None,
                 body_part      = "elbow",
-                fractured      = 0,
+                has_annotation = False,
                 dataset_source = "pediashf",
-                split          = None,      # included in two-group split
                 annotations    = [],
             ))
 
-    fractured_count = sum(1 for r in records if r.fractured == 1)
-    negative_count  = sum(1 for r in records if r.fractured == 0)
-    log.info(
-        "PediaSHF: %d fractured | %d negatives",
-        fractured_count, negative_count,
-    )
+    annotated = sum(1 for r in records if r.has_annotation)
+    negative  = sum(1 for r in records if not r.has_annotation)
+    log.info("PediaSHF: %d annotated | %d negatives", annotated, negative)
     return records
 
 
@@ -595,9 +547,12 @@ def assign_splits(records: List[ImageRecord]) -> List[ImageRecord]:
     Assign train/val/test split to every ImageRecord.
 
     For each region independently:
-        1. Separate all images into fractured and negative groups
-        2. Split each group 70/15/15 at image level
-        3. Merge -> guaranteed balanced splits
+        1. Images WITH annotations  → split 70/15/15
+        2. Images WITHOUT annotations → split 70/15/15
+        3. Merge → guaranteed balanced splits
+
+    Split is based on has_annotation — the real signal of whether
+    a detection model can learn from this image.
 
     Parameters
     ----------
@@ -609,21 +564,18 @@ def assign_splits(records: List[ImageRecord]) -> List[ImageRecord]:
     """
     log.info("Assigning two-group image-level splits ...")
 
-    all_records = list(records)
-
     for region in ACTIVE_REGIONS:
-        region_recs = [r for r in all_records if r.body_part == region]
-
-        fractured_recs = [r for r in region_recs if r.fractured == 1]
-        negative_recs  = [r for r in region_recs if r.fractured == 0]
+        region_recs    = [r for r in records if r.body_part == region]
+        annotated_recs = [r for r in region_recs if r.has_annotation]
+        negative_recs  = [r for r in region_recs if not r.has_annotation]
 
         log.info(
-            "%s: %d fractured | %d negative",
-            region.upper(), len(fractured_recs), len(negative_recs),
+            "%s: %d annotated | %d negative",
+            region.upper(), len(annotated_recs), len(negative_recs),
         )
 
         for group, group_name in [
-            (fractured_recs, "fractured"),
+            (annotated_recs, "annotated"),
             (negative_recs,  "negative"),
         ]:
             if not group:
@@ -633,7 +585,6 @@ def assign_splits(records: List[ImageRecord]) -> List[ImageRecord]:
             n = len(indices)
 
             if n < 3:
-                # Too small to split — all go to train
                 for rec in group:
                     rec.split = "train"
                 continue
@@ -651,7 +602,6 @@ def assign_splits(records: List[ImageRecord]) -> List[ImageRecord]:
                     random_state = RANDOM_SEED,
                 )
             except ValueError:
-                # Fallback for very small groups
                 train_idx = indices[:max(1, int(n * TRAIN_RATIO))]
                 val_idx   = indices[len(train_idx):len(train_idx) + max(1, int(n * VAL_RATIO))]
                 test_idx  = indices[len(train_idx) + len(val_idx):]
@@ -666,14 +616,13 @@ def assign_splits(records: List[ImageRecord]) -> List[ImageRecord]:
                 len(train_idx), len(val_idx), len(test_idx),
             )
 
-    # Catch any unassigned records (should not happen)
-    unassigned = [r for r in all_records if r.split is None]
+    unassigned = [r for r in records if r.split is None]
     if unassigned:
-        log.warning("%d unassigned records -> defaulting to train", len(unassigned))
+        log.warning("%d unassigned records → train", len(unassigned))
         for r in unassigned:
             r.split = "train"
 
-    return all_records
+    return records
 
 
 # =============================================================================
@@ -695,7 +644,7 @@ def _link_or_copy(src: Path, dst: Path, use_hardlink: bool) -> None:
 
 
 def _write_label(dst: Path, annotations: List[List[float]]) -> None:
-    """Write YOLO label file. Empty list -> empty file (valid negative)."""
+    """Write YOLO label file. Empty list → empty file (valid negative)."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     with open(dst, "w", encoding="utf-8") as fh:
         for ann in annotations:
@@ -716,10 +665,6 @@ def write_processed(
     Output:
         data/processed/{region}/images/{split}/{filename}
         data/processed/{region}/labels/{split}/{stem}.txt
-
-    Returns
-    -------
-    (train_rows, val_rows, test_rows) — manifest row dicts.
     """
     log.info("Writing processed files%s ...", " [DRY RUN]" if dry_run else "")
 
@@ -760,7 +705,7 @@ def write_processed(
                 "age":              rec.age,
                 "gender":           rec.gender,
                 "body_part":        rec.body_part,
-                "fractured":        rec.fractured,
+                "has_annotation":   rec.has_annotation,
                 "dataset_source":   rec.dataset_source,
                 "split":            rec.split,
                 "annotation_count": len(rec.annotations),
@@ -804,18 +749,23 @@ def write_manifests(
 
 
 def write_dataset_yamls(dry_run: bool = False) -> None:
-    """Write YOLO dataset.yaml for each active region."""
+    """
+    Write YOLO dataset.yaml for each active region.
+    nc=1 for both — single class (fracture) detection.
+    """
     for region in ACTIVE_REGIONS:
         lines = [
             f"# Auto-generated by prepare_dataset.py — {region}",
+            f"# nc=1: all annotations remapped to class 0 (fracture)",
             f"path:  {DATA_PROC / region}",
             "train: images/train",
             "val:   images/val",
             "test:  images/test",
             "",
-            f"nc: {len(UNIFIED_CLASSES)}",
+            f"nc: {NC}",
             "names:",
-        ] + [f"  {k}: {v}" for k, v in UNIFIED_CLASSES.items()]
+            f"  0: fracture",
+        ]
 
         out = DATA_PROC / region / "dataset.yaml"
         if dry_run:
@@ -835,14 +785,20 @@ def write_provenance(
         "script":           "scripts/prepare_dataset.py",
         "random_seed":      RANDOM_SEED,
         "split_ratios":     {"train": TRAIN_RATIO, "val": VAL_RATIO, "test": TEST_RATIO},
-        "split_strategy":   "image-level two-group (fractured / negative) per region",
+        "split_strategy":   "image-level two-group (annotated / negative) per region",
         "active_regions":   ACTIVE_REGIONS,
+        "nc":               NC,
+        "class_schema":     CLASS_NAMES,
+        "graz_remapping":   "all classes 0-7 → 0 (fracture), class 8 stripped",
+        "remapping_reason": (
+            "GRAZPEDWRI investigation: only 135/9480 fractured images have "
+            "class 0 box. All 8 classes are fracture-related findings. "
+            "Remapping gives 24,270 boxes vs 445 — 54x more training signal."
+        ),
         "forearm_dropped":  True,
         "forearm_reason":   "Only 119 fracture annotations — insufficient for separate model",
-        "model_wrist":      "YOLOv11-Seg fine-tuned from COCO pretrained weights",
-        "model_elbow":      "YOLOv11-Seg fine-tuned from PediaSHF authors weights",
-        "unified_classes":  UNIFIED_CLASSES,
-        "stripped_classes": list(STRIP_CLASSES),
+        "model_wrist":      "YOLOv11n-Seg fine-tuned from COCO pretrained weights",
+        "model_elbow":      "YOLOv11n-Seg fine-tuned from PediaSHF authors weights",
         "total_records":    len(records),
         "per_dataset": {
             ds: sum(1 for r in records if r.dataset_source == ds)
@@ -854,6 +810,10 @@ def write_provenance(
         },
         "per_split": {
             sp: sum(1 for r in records if r.split == sp)
+            for sp in ["train", "val", "test"]
+        },
+        "annotated_per_split": {
+            sp: sum(1 for r in records if r.split == sp and r.has_annotation)
             for sp in ["train", "val", "test"]
         },
     }
@@ -890,35 +850,39 @@ def print_statistics(
 
         table = Table(
             title=f"[cyan]{region.upper()}[/cyan]",
-            show_header=True,
-            header_style="bold",
+            show_header=True, header_style="bold",
         )
-        table.add_column("Split",     style="bold", min_width=8)
-        table.add_column("Images",    justify="right")
-        table.add_column("Fractured", justify="right")
-        table.add_column("Frac %",    justify="right")
+        table.add_column("Split",      style="bold", min_width=8)
+        table.add_column("Images",     justify="right")
+        table.add_column("Annotated",  justify="right")
+        table.add_column("Ann %",      justify="right")
+        table.add_column("Ann boxes",  justify="right")
         table.add_column("Sources")
 
         for split in ["train", "val", "test"]:
             sdf = rdf[rdf["split"] == split]
             if sdf.empty:
-                table.add_row(split, "0", "0", "—", "—")
+                table.add_row(split, "0", "0", "—", "—", "—")
                 continue
-            n_frac  = int(sdf["fractured"].sum())
-            pct     = 100.0 * n_frac / len(sdf)
+            n_ann   = int(sdf["has_annotation"].sum())
+            pct     = 100.0 * n_ann / len(sdf)
+            n_boxes = int(sdf["annotation_count"].sum())
             sources = ", ".join(sorted(sdf["dataset_source"].unique()))
             table.add_row(
-                split, str(len(sdf)), str(n_frac), f"{pct:.1f}%", sources
+                split, str(len(sdf)), str(n_ann),
+                f"{pct:.1f}%", str(n_boxes), sources
             )
 
         n_total = len(rdf)
-        n_frac  = int(rdf["fractured"].sum())
-        pct     = 100.0 * n_frac / n_total if n_total else 0
+        n_ann   = int(rdf["has_annotation"].sum())
+        pct     = 100.0 * n_ann / n_total if n_total else 0
+        n_boxes = int(rdf["annotation_count"].sum())
         table.add_row(
             "[bold]TOTAL[/bold]",
             f"[bold]{n_total}[/bold]",
-            f"[bold]{n_frac}[/bold]",
+            f"[bold]{n_ann}[/bold]",
             f"[bold]{pct:.1f}%[/bold]",
+            f"[bold]{n_boxes}[/bold]",
             "",
         )
         console.print(table)
@@ -999,7 +963,8 @@ def main() -> None:
     console.print(Panel(
         "[bold cyan]FRACTURE DETECTION — DATA PREPARATION[/bold cyan]\n"
         f"Project root: {PROJECT_ROOT}\n"
-        f"Active regions: {', '.join(ACTIVE_REGIONS)}",
+        f"Active regions: {', '.join(ACTIVE_REGIONS)}\n"
+        f"Class schema: nc={NC} (all annotations → class 0 fracture)",
         expand=False,
     ))
 
