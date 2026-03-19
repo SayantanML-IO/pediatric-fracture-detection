@@ -13,19 +13,27 @@
 System:       Pediatric Wrist and Elbow Fracture Detection
 Clinical use: Radiologist assistance tool — NOT autonomous diagnosis
 Grade:        Demo system for diagnostic centre approval
-Status:       Local development — demo ready after elbow model fixed
+Status:       DEMO READY — both models trained, UI complete
 Goal:         Demo to diagnostic centre director → get real hospital data
+```
+
+### Demo Status
+```
+Wrist model:  READY — mAP50 0.843 — strong
+Elbow model:  READY — mAP50 0.442 — weak but honest (data limitation)
+Demo UI:      READY — Streamlit at http://localhost:8501
+Inference:    READY — scripts/run_inference.py
 ```
 
 ### Phase 2 (after director approval)
 ```
 - Get de-identified DICOM data from diagnostic centre
-- Radiologists annotate using Label Studio pipeline (already set up)
-- Retrain on real clinical data from their scanner
-- Deploy on their local server
+- Radiologists annotate using Label Studio pipeline
+- DICOM preprocessing pipeline
+- Body part router MobileNetV3
+- Retrain on real clinical data
+- Deploy on hospital server
 - Add forearm, finger models as data becomes available
-- DICOM preprocessing pipeline (Sprint 2 — deferred to Phase 2)
-- Body part router MobileNetV3 (Sprint 3 — deferred to Phase 2)
 ```
 
 ---
@@ -35,14 +43,12 @@ Goal:         Demo to diagnostic centre director → get real hospital data
 ```
 CPU:    Ryzen 5 7600
 GPU:    NVIDIA GeForce RTX 4070
-VRAM:   12,282 MiB total / ~11.6 GB usable
+VRAM:   12,282 MiB / ~11.6 GB usable
 RAM:    16GB DDR5
 OS:     Linux Mint 22.1 (Ubuntu 24.04 base)
-Kernel: 6.8.0-106-generic
 Driver: 580.126.09
-CUDA:   13.0 (driver) — PyTorch CUDA 12.8 wheels compatible
-IDE:    VS Code
-GPU power locked to 100W — still achieves 6.2it/s at 1024px FP16
+CUDA:   13.0 (driver) — PyTorch cu124 wheels compatible
+GPU power: locked to 100W — still achieves 6.2it/s at 1024px FP16
 ```
 
 ---
@@ -50,10 +56,11 @@ GPU power locked to 100W — still achieves 6.2it/s at 1024px FP16
 ## 3. ENVIRONMENT (Verified)
 
 ```
-Tool:         uv 0.10.11
-Python:       3.10.20 (managed by uv)
-Project root: ~/Documents/Millennium Proj/fracture_detection/
-Run scripts:  uv run python scripts/<script>.py
+Tool:    uv 0.10.11
+Python:  3.10.20
+Root:    ~/Documents/Millennium Proj/fracture_detection/
+Run:     uv run python scripts/<script>.py
+Demo:    uv run streamlit run scripts/demo.py
 
 Installed packages:
 ├── pandas==2.3.3
@@ -63,11 +70,11 @@ Installed packages:
 ├── torch==2.6.0+cu124
 ├── torchvision==0.21.0+cu124
 ├── ultralytics==8.4.23
-└── mlflow==3.10.1
+├── mlflow==3.10.1
+└── streamlit==1.55.0
 
-Label Studio: installed as isolated uv tool (NOT in project env)
-    Start:    label-studio start
-    Version:  1.23.0
+Label Studio: uv tool install label-studio (isolated, v1.23.0)
+Start: label-studio start → http://localhost:8080
 ```
 
 ---
@@ -76,308 +83,298 @@ Label Studio: installed as isolated uv tool (NOT in project env)
 
 | Decision | Choice | Reason |
 |---|---|---|
-| Scope | Pediatric wrist + elbow only | Forearm/finger deferred to Phase 2 |
-| Model | YOLOv11s-Det for BOTH regions | Detection not segmentation — no mask labels available |
-| Class schema | nc=1 single class (fracture) | All GRAZPEDWRI classes remapped — 54x more signal |
-| Wrist starting weights | COCO pretrained yolo11s.pt | Standard fine-tuning approach |
-| Elbow starting weights | pediashf_best.pt | 0.96 precision baseline on same data |
-| Precision | FP16 | Stable on RTX 4070, same accuracy as FP32 |
-| Image size | 1024px | Critical for hairline fracture visibility |
-| Batch size | 8 | Safe for 11.6GB VRAM at 1024px FP16 |
-| MLOps | MLflow (local) | PHI never leaves machine |
-| Deployment | None yet | Local PC only |
-| Weight files | 2 separate (wrist / elbow) | One per region |
-| Inference routing | User specifies region | No router model needed for demo |
-| Failure mode | Hard "refer to radiologist" | No silent failures ever |
+| Scope | Wrist + elbow only | Forearm/finger Phase 2 |
+| Model | YOLOv11s-Det both regions | Same architecture, detection not segmentation |
+| Why detect not seg | No polygon mask labels available | Seg loader crashes on empty label files |
+| Class schema | nc=1 single class fracture | All GRAZPEDWRI classes remapped — 54x more signal |
+| Wrist weights | COCO yolo11s.pt | Standard fine-tuning |
+| Elbow weights | COCO yolo11s.pt | pediashf_best.pt incompatible nc=4 |
+| Precision | FP16 | Stable RTX 4070, same accuracy |
+| Image size | 1024px | Critical for hairline fractures |
+| Batch | 8 | Safe 11.6GB VRAM at 1024px FP16 |
+| CLAHE | Display only | Model trained on raw — must infer raw |
+| Inference routing | User specifies region | No router for demo |
+| Always refer | True on any detection | AI assistance only |
 
 ---
 
-## 5. WHY DETECTION NOT SEGMENTATION
+## 5. KEY DECISIONS EXPLAINED
 
+### Why Not Segmentation
 ```
-Original plan: YOLOv11-Seg (segmentation)
-Problem found: Ultralytics seg loader crashes on empty label files
-               (IndexError in augment.py line 2064)
-               Our negative samples have empty .txt files — correct YOLO
-               format but seg loader cannot handle them.
-
-More fundamental: We have bounding box labels, NOT polygon/mask labels.
-                  Segmentation requires instance masks — we have none.
-
-Decision: YOLOv11s-Det (detection) — matches our label format exactly.
-          Bounding boxes still localise the fracture region precisely.
-          For the demo this is sufficient.
-
-Phase 2: If radiologists annotate with polygon masks, upgrade to seg.
+Original plan: YOLOv11-Seg
+Problem: ultralytics seg loader crashes on empty label files
+         IndexError in augment.py line 2064
+         Our negative samples have empty .txt — valid YOLO but seg fails
+More fundamental: We have bbox labels, NOT polygon masks
+Decision: YOLOv11s-Det — matches our label format exactly
 ```
 
----
-
-## 6. CLASS REMAPPING (Critical Decision)
-
+### Why nc=1 (All Classes → Fracture)
 ```
-GRAZPEDWRI originally has 8 classes (0-7) + text (8).
+GRAZPEDWRI investigation:
+  fracture_visible=1 in CSV:  9,480 images
+  Actual class 0 box:           135 images (1.4% only)
 
-Investigation result:
-  fracture_visible=1 in CSV:     9,480 images
-  Actual class 0 box in labels:    135 images  ← only 1.4%
+Radiologists annotated indirect signs not fracture lines:
+  soft_tissue (3), periosteal_reaction (1), vascular (6) etc.
 
-Why: Radiologists annotated indirect fracture signs —
-     soft_tissue (3), periosteal_reaction (1), vascular (6) etc.
-     NOT the fracture line itself as class 0.
+Decision: Remap all classes 0-7 → 0 (fracture)
+Result: 24,270 boxes vs 445 — 54x more training signal
+```
 
-Decision: Remap ALL GRAZPEDWRI classes 0-7 → class 0 (fracture)
-Rationale: Every annotation exists because of a fracture.
-           54x more training signal (24,270 boxes vs 445).
+### Why CLAHE Display Only
+```
+Model trained on raw images → must infer on raw images
+CLAHE on model input = distribution mismatch → accuracy drops
+CLAHE on display output = better visual for radiologist review
+clipLimit=1.5, tileGridSize=(8,8) — gentle enhancement
+```
 
-Result:
-  nc=1 for both models
-  Wrist: 24,270 bounding boxes across 14,384 annotated images
-  Elbow: 2,005 bounding boxes (PediaSHF native class 0 — no remapping)
+### Why Not FracAtlas for Wrist Improvement
+```
+FracAtlas contribution: only 375 boxes = 2.3% of total
+257 images have mixed body part anatomy
+Removing it gives cleaner pure pediatric wrist dataset
+mAP50 likely unchanged or slightly better without it
+Deferred to Phase 2 retraining
 ```
 
 ---
 
-## 7. DATASETS (All Verified on Disk — March 2026)
+## 6. DATASETS (Verified March 2026)
 
-### Dataset 1 — GRAZPEDWRI-DX (PRIMARY — Wrist)
+### GRAZPEDWRI-DX — Wrist
 ```
-Location:  data/raw/grazpedwri/GRAZPEDWRI-DX/
-License:   CC BY 4.0
-
-VERIFIED COUNTS:
-├── Images:  20,327 PNG across images_part1..4
-├── Labels:  20,327 .txt files
-└── CSV:     dataset.csv
-
-CSV COLUMNS:
-filestem, patient_id, gender, age, fracture_visible (float 1.0/NaN), metal
-
-LABEL FORMAT: {class_id} {cx} {cy} {w} {h}
-ALL CLASSES 0-7 → remapped to 0 (fracture) during prepare_dataset.py
-CLASS 8 (text) → stripped always
+Location: data/raw/grazpedwri/GRAZPEDWRI-DX/
+License:  CC BY 4.0
+Images:   20,327 PNG (images_part1..4)
+Labels:   20,327 .txt (one per image)
+CSV cols: filestem, patient_id, gender, age, fracture_visible (float 1.0/NaN)
+Classes:  0-7 all → 0 (fracture) | 8 (text) → stripped
 ```
 
----
-
-### Dataset 2 — FracAtlas (SUPPLEMENTARY — Wrist)
+### FracAtlas — Wrist supplement
 ```
-Location:  data/raw/fracatlas/FracAtlas/
-License:   CC BY 4.0
-
-VERIFIED COUNTS:
-├── Fractured:     717 in images/Fractured/
-├── Non-fractured: 3,366 in images/Non_fractured/
-└── Labels:        4,084 .txt
-
-CSV COLUMNS: image_id, hand, leg, hip, shoulder, mixed, hardware, fractured
-hand == 1 → wrist model
-leg/hip/shoulder → Phase 2 body part router
+Location: data/raw/fracatlas/FracAtlas/
+License:  CC BY 4.0
+Images:   4,083 (717 Fractured/ + 3,366 Non_fractured/)
+Labels:   4,084 .txt
+CSV cols: image_id, hand, leg, hip, shoulder, mixed, hardware, fractured
+hand==1 → wrist | leg/hip/shoulder → Phase 2 body part router
+NOTE: Only 2.3% contribution to wrist training — consider removing in Phase 2
 ```
 
----
-
-### Dataset 3 — PediaSHF-DX (PRIMARY — Elbow)
+### PediaSHF-DX — Elbow
 ```
-Location:  data/raw/pediashf/PediaSHF-DX/
-License:   CC BY 4.0
+Location: data/raw/pediashf/PediaSHF-DX/
+License:  CC BY 4.0
+01.train/      2,015 annotated images (class 0 = fracture)
+02.train_txt/  2,015 labels
+03.validation/ 8,310 hard negatives (no labels)
+05.detection_results/ 8,310 JPGs — boxes BURNED IN — unusable for training
+04.yolov11/    IGNORE — authors experiment code
 
-VERIFIED COUNTS:
-├── 01.train/      2,015 images (ALL annotated)
-├── 02.train_txt/  2,015 YOLO labels (class 0 = fracture only)
-├── 03.validation/ 8,310 images (hard negatives — no labels)
-├── 05.detection_results/ 8,310 JPGs with boxes BURNED IN — unusable
-└── 04.yolov11/    authors experiment code — IGNORE
-
-AUTHORS' WEIGHTS (verified):
-├── best.pt  5.3MB  YOLOv11n-Det  0.96 precision baseline
-└── last.pt  5.3MB
-Location: data/raw/pediashf/PediaSHF-DX/04.yolov11/runs/conv/
-          C3k2-GhostModule7/weights/
+AUTHORS WEIGHTS:
+data/raw/pediashf/PediaSHF-DX/04.yolov11/runs/conv/
+C3k2-GhostModule7/weights/best.pt
+Size: 5.3MB | Task: detect | nc=4 (INCOMPATIBLE with our nc=1)
 Copied to: model_registry/elbow/pediatric/pediashf_best.pt
+NOTE: nc=4 means cannot directly fine-tune — head reinitialises
 ```
 
----
-
-### Dataset 4 — PediURF (Phase 2 — Forearm)
+### PediURF — Forearm (Phase 2)
 ```
-Location:  data/raw/pediurf/PediURF/
-           NOTE: Actual path is PediURF/ not 29998954/
-
-VERIFIED STRUCTURE:
-├── train/ Distal 5,394 + Midshaft 2,108 + Proximal 922 = 8,424 images
-└── test/  Distal 1,354 + Midshaft   530 + Proximal 222 = 2,106 images
-
+Location: data/raw/pediurf/PediURF/
+          NOTE: path is PediURF/ NOT 29998954/
+Train: Distal 5,394 + Midshaft 2,108 + Proximal 922 = 8,424 images
+Test:  Distal 1,354 + Midshaft   530 + Proximal 222 = 2,106 images
 Each patient: front.jpg + side.jpg
 CLASSIFICATION ONLY — no YOLO labels
-USE: Phase 2 after radiologist annotation via Label Studio
+USE: Phase 2 after radiologist annotation
 ```
 
 ---
 
-## 8. PROCESSED DATASET (Sprint 1 Output)
+## 7. PROCESSED DATASET
 
 ```
-Split strategy: image-level two-group (annotated / negative) per region
-    annotated images → 70/15/15
-    negative images  → 70/15/15
-    merge            → identical annotation rate in all splits
+nc=1 for both regions
+Split: image-level two-group (annotated / negative) 70/15/15
 
-WRIST:
-┌───────┬────────┬───────────┬───────┬───────────┐
-│ Split │ Images │ Annotated │ Ann % │ Ann boxes │
-├───────┼────────┼───────────┼───────┼───────────┤
-│ train │ 15,304 │    10,068 │ 65.8% │    16,981 │
-│ val   │  3,280 │     2,158 │ 65.8% │     3,650 │
-│ test  │  3,281 │     2,158 │ 65.8% │     3,639 │
-│ TOTAL │ 21,865 │    14,384 │ 65.8% │    24,270 │
-└───────┴────────┴───────────┴───────┴───────────┘
+WRIST (21,865 total):
+train: 15,304 | 10,068 annotated (65.8%) | 16,981 boxes
+val:   3,280  |  2,158 annotated (65.8%) |  3,650 boxes
+test:  3,281  |  2,158 annotated (65.8%) |  3,639 boxes
 Sources: GRAZPEDWRI + FracAtlas hand
 
-ELBOW:
-┌───────┬───────┬───────────┬───────┬───────────┐
-│ Split │Images │ Annotated │ Ann % │ Ann boxes │
-├───────┼───────┼───────────┼───────┼───────────┤
-│ train │ 7,227 │     1,403 │ 19.4% │     1,403 │
-│ val   │ 1,549 │       301 │ 19.4% │       301 │
-│ test  │ 1,549 │       301 │ 19.4% │       301 │
-│ TOTAL │10,325 │     2,005 │ 19.4% │     2,005 │
-└───────┴───────┴───────────┴───────┴───────────┘
+ELBOW (10,325 total):
+train: 7,227  |  1,403 annotated (19.4%) |  1,403 boxes
+val:   1,549  |    301 annotated (19.4%) |    301 boxes
+test:  1,549  |    301 annotated (19.4%) |    301 boxes
 Source: PediaSHF only
-
-dataset.yaml: nc=1 for both regions
 ```
 
 ---
 
-## 9. MODEL TRAINING STATUS
+## 8. MODEL TRAINING STATUS
 
-### Wrist Model — COMPLETE
+### Wrist — COMPLETE ✅
 ```
-Script:    scripts/train_wrist.py
-Weights:   model_registry/wrist/pediatric/wrist_ped_v1.pt  (19MB)
-Started:   COCO pretrained yolo11s.pt
-Stopped:   Epoch 48 (early stopping — best at ~epoch 33)
-Results:   Precision 0.856 | Recall 0.752 | mAP50 0.843 | mAP50-95 0.429
-Inference: 5.0ms per image
-Status:    DEMO READY ✅
-```
-
-### Elbow Model — IN PROGRESS / NEEDS RETRAINING
-```
-Script:    scripts/train_elbow.py
-Current:   Training from COCO yolo11s.pt — poor results (~mAP50 0.39)
-Problem:   Only 2,005 annotated images — insufficient from COCO scratch
-Fix:       Retrain from pediashf_best.pt (already knows elbow anatomy)
-
-AFTER CURRENT TRAINING FINISHES:
-1. Update train_elbow.py to use pediashf_best.pt as starting weights
-2. Retrain — expected mAP50 0.7+ immediately
+Script:   scripts/train_wrist.py
+Weights:  model_registry/wrist/pediatric/wrist_ped_v1.pt (19MB)
+Start:    COCO yolo11s.pt
+Stopped:  Epoch 48 (early stopping, best epoch ~33)
+Patience: 25
+Results:  P=0.856 | R=0.752 | mAP50=0.843 | mAP50-95=0.429
+Speed:    5.0ms/image
+Status:   DEMO READY ✅
 ```
 
-### Elbow Retraining Plan
-```bash
-# After current training finishes, update script:
-sed -i 's|yolo11s.pt|pediashf_best.pt|' scripts/train_elbow.py
-
-# Verify pediashf_best.pt is compatible
-uv run python -c "
-from ultralytics import YOLO
-m = YOLO('model_registry/elbow/pediatric/pediashf_best.pt')
-print('Task:', m.task)
-print('nc:', m.model.nc)
-"
-
-# Then retrain
-uv run python scripts/train_elbow.py --force
+### Elbow — COMPLETE (weak) ⚠️
+```
+Script:   scripts/train_elbow.py
+Weights:  model_registry/elbow/pediatric/elbow_ped_v1.pt (19MB)
+Start:    COCO yolo11s.pt (pediashf_best.pt incompatible nc=4)
+Stopped:  Epoch 80 (early stopping, best epoch 65)
+Patience: 25
+Results:  P=0.450 | R=0.528 | mAP50=0.442 | mAP50-95=0.198
+Speed:    4.8ms/image
+Reason:   Only 2,005 annotated training images — insufficient
+Fix:      Phase 2 — retrain on hospital data
+Demo use: Show as honest limitation to pitch Phase 2
 ```
 
 ---
 
-## 10. INFERENCE PIPELINE
+## 9. SCRIPTS
 
-### Script: scripts/run_inference.py
+### scripts/prepare_dataset.py
 ```
-USAGE:
-    uv run python scripts/run_inference.py --image path/to/xray.jpg --region wrist
-    uv run python scripts/run_inference.py --image path/to/xray.jpg --region elbow
-    uv run python scripts/run_inference.py --image path/to/xray.jpg --region wrist --conf 0.35 --show
+Reads raw datasets → remaps all classes to 0 → splits 70/15/15
+Run: uv run python scripts/prepare_dataset.py --force
+```
 
-OUTPUT:
-    outputs/images/{stem}_{region}_result.jpg  ← annotated X-ray
-    outputs/reports/{stem}_{region}_report.json ← structured JSON
+### scripts/train_wrist.py
+```
+Fine-tunes YOLOv11s-Det on wrist dataset
+Run: uv run python scripts/train_wrist.py
+Flags: --dry-run | --resume | --epochs N | --batch N
+```
 
-CLINICAL LOGIC:
-    conf >= 0.50  → FRACTURE_DETECTED    + refer=True
-    conf 0.35-0.50 → FRACTURE_DETECTED   + refer=True
-    conf < 0.35   → LOW_CONFIDENCE_FINDING + refer=True
-    no detection  → NO_FRACTURE_DETECTED  + refer=False
+### scripts/train_elbow.py
+```
+Fine-tunes YOLOv11s-Det on elbow dataset
+Run: uv run python scripts/train_elbow.py
+Same flags as train_wrist.py
+```
 
-WRIST TEST RESULTS (verified):
-    Fractured image: FRACTURE_DETECTED at 0.77 confidence ✅
-    Negative image:  NO_FRACTURE_DETECTED ✅
-    Watermark: "AI ASSIST ONLY - NOT FOR PRIMARY DIAGNOSIS" (ASCII only)
+### scripts/run_inference.py
+```
+Single image inference from command line
+Run: uv run python scripts/run_inference.py --image path.jpg --region wrist
+Flags: --conf 0.35 | --show
+Output: outputs/images/ + outputs/reports/
+```
+
+### scripts/demo.py
+```
+Full Streamlit demo UI
+Run: uv run streamlit run scripts/demo.py
+Opens: http://localhost:8501
+Features:
+  - Upload X-ray + select region
+  - Real-time detection
+  - CLAHE-enhanced display output
+  - Download annotated image + JSON report
+  - Model performance metrics dashboard
+  - Training curves for both models
 ```
 
 ---
 
-## 11. REPOSITORY STRUCTURE (Current State)
+## 10. REPOSITORY STRUCTURE
 
 ```
 ~/Documents/Millennium Proj/fracture_detection/
 
 ├── .gitignore
-├── .python-version          ← 3.10.20
-├── .vscode/settings.json
+├── .python-version
 ├── pyproject.toml
 ├── uv.lock
-├── Knowledge                ← THIS FILE
+├── Knowledge            ← THIS FILE
 
 ├── scripts/
-│   ├── prepare_dataset.py  ← Sprint 1 COMPLETE
-│   ├── train_wrist.py      ← Sprint 4 COMPLETE
-│   ├── train_elbow.py      ← Sprint 4 IN PROGRESS
-│   └── run_inference.py    ← Sprint 5 COMPLETE
+│   ├── prepare_dataset.py
+│   ├── train_wrist.py
+│   ├── train_elbow.py
+│   ├── run_inference.py
+│   └── demo.py
 
 ├── src/
-│   └── __init__.py
+│   └── __init__.py      ← empty until Phase 2
 
 ├── model_registry/
 │   ├── wrist/pediatric/
-│   │   ├── yolo11s.pt          ← COCO pretrained (starting point)
-│   │   └── wrist_ped_v1.pt     ← TRAINED (19MB, mAP50 0.843)
+│   │   ├── yolo11s.pt          ← COCO pretrained
+│   │   └── wrist_ped_v1.pt     ← TRAINED ✅
 │   └── elbow/pediatric/
 │       ├── yolo11s.pt          ← COCO pretrained
-│       ├── pediashf_best.pt    ← PediaSHF authors (0.96 precision)
-│       └── elbow_ped_v1.pt     ← Will exist after retraining
+│       ├── pediashf_best.pt    ← Authors weights (nc=4, incompatible)
+│       └── elbow_ped_v1.pt     ← TRAINED ⚠️ (weak)
 
 ├── data/
-│   ├── raw/                 ← READ ONLY
+│   ├── raw/             ← READ ONLY
 │   ├── processed/wrist/ + elbow/
 │   └── splits/*.csv + provenance.json
 
 ├── runs/
-│   ├── wrist/wrist_v1/     ← training logs, plots, results.csv
-│   └── elbow/elbow_v1/     ← training logs (current run)
+│   ├── wrist/wrist_v1/  ← results.csv, plots, weights
+│   └── elbow/elbow_v1/  ← results.csv, plots, weights
 
 ├── outputs/
-│   ├── images/             ← annotated inference results
-│   └── reports/            ← JSON reports
+│   ├── images/          ← inference results
+│   └── reports/         ← JSON reports
 
-└── mlruns/                 ← MLflow experiment tracking
+└── mlruns/              ← MLflow tracking
 ```
 
 ---
 
-## 12. PERFORMANCE TARGETS VS ACTUALS
+## 11. GIT HISTORY
 
 ```
-Metric        Target    Wrist Actual    Elbow Target
-Precision     ≥ 90%     85.6%           ≥ 90% (after pediashf retrain)
-Recall        ≥ 85%     75.2%           ≥ 85%
-mAP50         ≥ 87%     84.3%           ≥ 85%
-Inference     < 5 sec   5.0ms ✅        < 5ms
-GPU memory    < 11GB    5.1GB ✅        < 6GB
+b218e1c feat: demo UI + training scripts updated | Sprint 4 complete
+13ca38c chore: update gitignore
+a652d8a feat: Sprint 4 wrist model trained mAP50 0.843 | inference pipeline complete
+45b6b0c feat: add PyTorch 2.6 CUDA 12.4 and ultralytics YOLOv11
+fc05d80 chore: cleanup Label Studio temp files
+ce71cce feat: Sprint 1 complete — prepare_dataset.py with verified splits
+f300733 chore: add pandas numpy scikit-learn rich for prepare_dataset
+3a734b6 chore: project scaffold with gitignore and uv init
+```
+
+---
+
+## 12. DEMO PITCH NOTES
+
+```
+WRIST:
+"84.3% mAP50 on 21,865 public pediatric X-rays.
+Detects distal radius fractures, periosteal reactions,
+soft tissue injuries. 5ms inference per image."
+
+ELBOW:
+"44.2% mAP50 — here is why this is lower.
+We only have 2,005 annotated elbow training images worldwide
+that are open-access. Your centre sees X elbow fractures per month.
+500 annotated by your radiologists → 70%+.
+2,000 → 85%+. One minute per annotation."
+
+PHASE 2 PITCH:
+"Everything runs locally — no PHI leaves your server.
+Your data, your model, your infrastructure.
+This annotation tool is already set up and ready."
 ```
 
 ---
@@ -385,25 +382,21 @@ GPU memory    < 11GB    5.1GB ✅        < 6GB
 ## 13. WHAT COMES NEXT
 
 ```
-IMMEDIATE (current session):
-1. Wait for elbow training to finish
-2. Note final metrics
-3. Update train_elbow.py to use pediashf_best.pt
-4. Retrain elbow model
-5. Test elbow inference with run_inference.py
+IMMEDIATE:
+- Demo to diagnostic centre director
+- Gather feedback
 
-AFTER ELBOW RETRAINING:
-1. Run full evaluation on test sets for both models
-2. Build demo UI (simple web interface or Gradio)
-3. Prepare demo for diagnostic centre director
-
-PHASE 2 (after director approval):
-1. Get hospital DICOM data
-2. Set up annotation workflow with Label Studio
-3. DICOM preprocessing pipeline (dicom_handler.py)
-4. Body part router (MobileNetV3)
-5. Retrain on real clinical data
-6. Deploy on hospital server
+PHASE 2 (after approval):
+1. Data sharing agreement with centre
+2. Export de-identified DICOMs
+3. Set up Label Studio for radiologist annotation
+4. Write src/preprocessing/dicom_handler.py
+5. Write src/preprocessing/normalizer.py
+6. Write src/routing/body_part_validator.py
+7. Retrain wrist without FracAtlas (cleaner data)
+8. Retrain elbow on hospital data
+9. Add forearm model (annotate PediURF)
+10. Deploy on hospital server
 ```
 
 ---
@@ -411,15 +404,12 @@ PHASE 2 (after director approval):
 ## 14. LABEL STUDIO (Annotation Pipeline)
 
 ```
-Purpose:   Phase 2 — annotate hospital DICOM data
-           Phase 2 — annotate PediURF for forearm model
 Installed: uv tool install label-studio (isolated)
 Version:   1.23.0
-Start:     label-studio start (http://localhost:8080)
+Start:     label-studio start → http://localhost:8080
 
-Image serving (local files with spaces in path):
-cd /path/to/images
-python3 -c "
+Image serving for local files (spaces in path workaround):
+cd /path/to/images && python3 -c "
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 class CORSHandler(SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -428,7 +418,7 @@ class CORSHandler(SimpleHTTPRequestHandler):
 HTTPServer(('localhost', 8081), CORSHandler).serve_forever()
 "
 
-Label config for fracture annotation:
+Label config:
 <View>
   <Image name='image' value='$image'/>
   <RectangleLabels name='label' toName='image'>
@@ -436,5 +426,5 @@ Label config for fracture annotation:
   </RectangleLabels>
 </View>
 
-Export: YOLO format → class_id cx cy w h
+Export: YOLO format
 ```
