@@ -9,6 +9,7 @@ model_registry/
 # Logs and outputs
 logs/
 outputs/
+runs/
 mlruns/
 
 # uv
