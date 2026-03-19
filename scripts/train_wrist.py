@@ -84,7 +84,7 @@ DEFAULT_CONFIG = {
     "epochs":       100,
     "batch":        8,          # FP16 safe batch for 11.6GB
     "workers":      4,          # matches RAM budget
-    "patience":     15,         # early stopping
+    "patience":     25,         # early stopping
 
     # Optimiser
     "optimizer":    "AdamW",

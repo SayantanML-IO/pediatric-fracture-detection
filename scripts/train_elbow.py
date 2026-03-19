@@ -84,7 +84,7 @@ DEFAULT_CONFIG = {
     "epochs":       100,
     "batch":        8,          # FP16 safe batch for 11.6GB
     "workers":      4,          # matches RAM budget
-    "patience":     15,         # early stopping
+    "patience":     25,         # early stopping
 
     # Optimiser
     "optimizer":    "AdamW",
@@ -115,7 +115,7 @@ DEFAULT_CONFIG = {
 
     # Output
     "project":      str(RUNS_DIR),
-    "name":         "elbow_v1",
+    "name":         "elbow_v2",
     "save":         True,
     "save_period":  10,         # save checkpoint every 10 epochs
     "exist_ok":     True,
@@ -321,7 +321,7 @@ def train(args: argparse.Namespace) -> None:
     # Load model
     if args.resume:
         # Look for last checkpoint in runs directory
-        last_ckpt = RUNS_DIR / "elbow_v1" / "weights" / "last.pt"
+        last_ckpt = RUNS_DIR / "elbow_v2" / "weights" / "last.pt"
         if not last_ckpt.exists():
             log.error("No checkpoint to resume from: %s", last_ckpt)
             sys.exit(1)
@@ -382,7 +382,7 @@ def train(args: argparse.Namespace) -> None:
         raise
 
     # Copy best weights to model registry
-    best_ckpt = RUNS_DIR / "elbow_v1" / "weights" / "best.pt"
+    best_ckpt = RUNS_DIR / "elbow_v2" / "weights" / "best.pt"
     if best_ckpt.exists():
         shutil.copy2(best_ckpt, OUTPUT_WEIGHTS)
         size_mb = OUTPUT_WEIGHTS.stat().st_size / 1024**2
