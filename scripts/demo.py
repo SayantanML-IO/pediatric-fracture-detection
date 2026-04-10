@@ -1,23 +1,41 @@
 """
 demo.py
 =======
-Pediatric Fracture Detection System — Demo UI
+Pediatric Fracture Detection System — Demo UI (v2)
 
 Streamlit-based demo interface for the diagnostic centre presentation.
 
-USAGE
------
-    uv run streamlit run scripts/demo.py
+WHAT CHANGED FROM v1
+---------------------
+v1 ran YOLO only — single stage detection.
+v2 uses the full FracturePipeline (pipeline.py):
+    Stage 1 — YOLO wrist v1   (mAP50=84.3%)
+    Stage 2 — DenseNet-121    (AUC=0.9993, acc=98.96%)
+    Stage 3 — Decision fusion
+    Stage 4 — Annotated output
+
+The UI now shows:
+    - Which stage produced the result (1 or 2)
+    - YOLO detections count + classifier runs count
+    - Classifier confidence when Stage 2 fired
+    - Colour-coded boxes: green=YOLO high conf,
+      orange=classifier-confirmed, blue=uncertain
 
 CLAHE NOTE
 ----------
 CLAHE is applied to the OUTPUT display image only.
-Model inference always runs on the raw input image to match training.
+Both YOLO and DenseNet-121 always run on the raw input image.
+
+USAGE
+-----
+    uv run streamlit run scripts/demo.py
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -25,13 +43,24 @@ import cv2
 import numpy as np
 import pandas as pd
 import streamlit as st
-from ultralytics import YOLO
+
+# =============================================================================
+# PIPELINE IMPORT
+# scripts/ is one level below project root — import pipeline dynamically
+# =============================================================================
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_pipeline_path = PROJECT_ROOT / "scripts" / "pipeline.py"
+
+spec   = importlib.util.spec_from_file_location("pipeline", _pipeline_path)
+_mod   = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(_mod)
+FracturePipeline = _mod.FracturePipeline
 
 # =============================================================================
 # PATHS
 # =============================================================================
 
-PROJECT_ROOT   = Path(__file__).resolve().parent.parent
 MODEL_REGISTRY = PROJECT_ROOT / "model_registry"
 RUNS_DIR       = PROJECT_ROOT / "runs"
 OUTPUTS_DIR    = PROJECT_ROOT / "outputs"
@@ -39,49 +68,52 @@ OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 (OUTPUTS_DIR / "images").mkdir(exist_ok=True)
 (OUTPUTS_DIR / "reports").mkdir(exist_ok=True)
 
-WEIGHT_MAP = {
-    "wrist": MODEL_REGISTRY / "wrist" / "pediatric" / "wrist_ped_v1.pt",
-    "elbow": MODEL_REGISTRY / "elbow" / "pediatric" / "elbow_ped_v1.pt",
-}
-
 RESULTS_CSV = {
     "wrist": RUNS_DIR / "wrist" / "wrist_v1" / "results.csv",
     "elbow": RUNS_DIR / "elbow" / "elbow_v1" / "results.csv",
 }
 
+# =============================================================================
+# MODEL METRICS
+# =============================================================================
+
 MODEL_METRICS = {
     "wrist": {
-        "precision": 0.856,
-        "recall":    0.752,
-        "mAP50":     0.843,
-        "mAP50_95":  0.429,
-        "inference": "5.0ms",
-        "dataset":   "GRAZPEDWRI-DX + FracAtlas",
-        "images":    "21,865",
-        "epochs":    48,
+        "yolo_precision": 0.856,
+        "yolo_recall":    0.752,
+        "yolo_mAP50":     0.843,
+        "yolo_mAP50_95":  0.429,
+        "cls_accuracy":   0.9896,
+        "cls_auc":        0.9993,
+        "yolo_inference": "5.0ms",
+        "cls_inference":  "~50ms",
+        "dataset":        "GRAZPEDWRI-DX + FracAtlas",
+        "images":         "21,865",
+        "epochs":         48,
     },
     "elbow": {
-        "precision": 0.450,
-        "recall":    0.528,
-        "mAP50":     0.442,
-        "mAP50_95":  0.198,
-        "inference": "4.8ms",
-        "dataset":   "PediaSHF-DX",
-        "images":    "10,325",
-        "epochs":    80,
+        "yolo_precision": 0.450,
+        "yolo_recall":    0.528,
+        "yolo_mAP50":     0.442,
+        "yolo_mAP50_95":  0.198,
+        "cls_accuracy":   None,
+        "cls_auc":        None,
+        "yolo_inference": "4.8ms",
+        "cls_inference":  "N/A",
+        "dataset":        "PediaSHF-DX",
+        "images":         "10,325",
+        "epochs":         80,
     },
 }
-
-REFER_THRESHOLD = 0.35
 
 # =============================================================================
 # PAGE CONFIG
 # =============================================================================
 
 st.set_page_config(
-    page_title  = "Pediatric Fracture Detection",
-    page_icon   = "🦴",
-    layout      = "wide",
+    page_title            = "Pediatric Fracture Detection",
+    page_icon             = "🦴",
+    layout                = "wide",
     initial_sidebar_state = "expanded",
 )
 
@@ -98,7 +130,8 @@ st.markdown("""
     }
     .sub-title {
         font-size: 1rem;
-        color: inherit; opacity: 0.7;
+        color: inherit;
+        opacity: 0.7;
         margin-top: -0.5rem;
         margin-bottom: 1.5rem;
     }
@@ -132,6 +165,28 @@ st.markdown("""
         font-weight: 700;
         color: #e65100;
     }
+    .stage-badge {
+        background: #e3f2fd;
+        border: 1px solid #1976d2;
+        border-radius: 6px;
+        padding: 0.4rem 0.8rem;
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: #0d47a1;
+        display: inline-block;
+        margin-bottom: 0.5rem;
+    }
+    .stage-badge-2 {
+        background: #f3e5f5;
+        border: 1px solid #7b1fa2;
+        border-radius: 6px;
+        padding: 0.4rem 0.8rem;
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: #4a148c;
+        display: inline-block;
+        margin-bottom: 0.5rem;
+    }
     .disclaimer {
         background: #fff8e1;
         border: 1px solid #ffc107;
@@ -153,189 +208,16 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # =============================================================================
-# HELPERS
+# PIPELINE CACHE
 # =============================================================================
 
 @st.cache_resource
-def load_model(region: str) -> YOLO:
-    """Load and cache YOLO model — only loaded once per session."""
-    weights = WEIGHT_MAP[region]
-    if not weights.exists():
-        st.error(f"Model weights not found: {weights}\n"
-                 f"Run: uv run python scripts/train_{region}.py")
-        st.stop()
-    return YOLO(str(weights))
-
-
-def apply_clahe(img_bgr: np.ndarray) -> np.ndarray:
+def load_pipeline(region: str, conf: float) -> FracturePipeline:
     """
-    Apply CLAHE enhancement for display only.
-    Converts to LAB, enhances L channel, converts back to BGR.
-    clipLimit=1.5 — gentle enhancement, not aggressive.
+    Load and cache FracturePipeline — only initialised once per session.
+    Both YOLO and DenseNet-121 are loaded at this point.
     """
-    if len(img_bgr.shape) == 2:
-        # Grayscale
-        clahe = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(8, 8))
-        return clahe.apply(img_bgr)
-
-    lab   = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB)
-    l, a, b = cv2.split(lab)
-    clahe = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(8, 8))
-    l_enhanced = clahe.apply(l)
-    enhanced   = cv2.merge([l_enhanced, a, b])
-    return cv2.cvtColor(enhanced, cv2.COLOR_LAB2BGR)
-
-
-def draw_annotations(
-    img_bgr:    np.ndarray,
-    detections: list,
-    clinical_output: str,
-) -> np.ndarray:
-    """
-    Draw bounding boxes, labels, status banner and watermark on image.
-    Input: CLAHE-enhanced BGR image.
-    """
-    img = img_bgr.copy()
-    img_h, img_w = img.shape[:2]
-
-    # Draw each detection box
-    for det in detections:
-        x1, y1, x2, y2 = [int(v) for v in det["bbox"]]
-        conf_val = det["confidence"]
-        colour   = (0, 200, 0) if conf_val >= 0.5 else (0, 165, 255)
-
-        cv2.rectangle(img, (x1, y1), (x2, y2), colour, 3)
-
-        label = f"fracture {conf_val:.2f}"
-        (tw, th), _ = cv2.getTextSize(
-            label, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2
-        )
-        cv2.rectangle(img, (x1, y1 - th - 10), (x1 + tw + 6, y1), colour, -1)
-        cv2.putText(
-            img, label,
-            (x1 + 3, y1 - 4),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2,
-        )
-
-    # Status banner
-    if clinical_output == "FRACTURE_DETECTED":
-        banner_colour = (30, 30, 180)
-    elif clinical_output == "LOW_CONFIDENCE_FINDING":
-        banner_colour = (0, 140, 255)
-    else:
-        banner_colour = (30, 120, 30)
-
-    (bw, bh), _ = cv2.getTextSize(
-        clinical_output, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 2
-    )
-    cv2.rectangle(img, (0, 0), (bw + 20, bh + 18), banner_colour, -1)
-    cv2.putText(
-        img, clinical_output,
-        (10, bh + 9),
-        cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2,
-    )
-
-    # Watermark at bottom
-    watermark = "AI ASSIST ONLY - NOT FOR PRIMARY DIAGNOSIS"
-    (ww, wh), _ = cv2.getTextSize(
-        watermark, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2
-    )
-    cv2.rectangle(
-        img,
-        (img_w // 2 - ww // 2 - 10, img_h - wh - 14),
-        (img_w // 2 + ww // 2 + 10, img_h - 2),
-        (40, 40, 40), -1,
-    )
-    cv2.putText(
-        img, watermark,
-        (img_w // 2 - ww // 2, img_h - 6),
-        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2,
-    )
-
-    return img
-
-
-def run_inference(
-    image_array: np.ndarray,
-    region:      str,
-    conf:        float,
-) -> tuple[np.ndarray, dict, float]:
-    """
-    Run fracture detection.
-
-    Parameters
-    ----------
-    image_array : Raw BGR numpy array (no CLAHE — must match training)
-    region      : 'wrist' or 'elbow'
-    conf        : Confidence threshold
-
-    Returns
-    -------
-    (annotated_display_image, report_dict, elapsed_ms)
-    annotated_display_image: CLAHE-enhanced with boxes drawn
-    """
-    model = load_model(region)
-
-    start = time.time()
-    results = model.predict(
-        source  = image_array,  # raw image — no CLAHE
-        conf    = conf,
-        imgsz   = 1024,
-        device  = 0,
-        verbose = False,
-    )
-    elapsed_ms = (time.time() - start) * 1000
-
-    result     = results[0]
-    boxes      = result.boxes
-    detections = []
-
-    if boxes is not None and len(boxes) > 0:
-        for box in boxes:
-            confidence = float(box.conf[0])
-            x1, y1, x2, y2 = [float(v) for v in box.xyxy[0]]
-            detections.append({
-                "class":      "fracture",
-                "confidence": round(confidence, 4),
-                "bbox":       [round(x1, 1), round(y1, 1),
-                               round(x2, 1), round(y2, 1)],
-            })
-
-    max_conf = max((d["confidence"] for d in detections), default=0.0)
-
-    if not detections:
-        clinical_output = "NO_FRACTURE_DETECTED"
-        refer = False
-    elif max_conf < REFER_THRESHOLD:
-        clinical_output = "LOW_CONFIDENCE_FINDING"
-        refer = True
-    else:
-        clinical_output = "FRACTURE_DETECTED"
-        refer = True
-
-    # Apply CLAHE to display image only
-    display_img = apply_clahe(result.orig_img.copy())
-
-    # Draw annotations on CLAHE-enhanced image
-    annotated = draw_annotations(display_img, detections, clinical_output)
-
-    report = {
-        "region":               region,
-        "model":                WEIGHT_MAP[region].name,
-        "conf_threshold":       conf,
-        "inference_ms":         round(elapsed_ms, 1),
-        "detections":           detections,
-        "detection_count":      len(detections),
-        "max_confidence":       round(max_conf, 4),
-        "clinical_output":      clinical_output,
-        "refer_to_radiologist": refer,
-        "disclaimer":           (
-            "AI assistance only. Not for primary diagnosis. "
-            "Refer to qualified radiologist for interpretation."
-        ),
-    }
-
-    return annotated, report, elapsed_ms
+    return FracturePipeline(region=region, yolo_conf=conf)
 
 
 # =============================================================================
@@ -348,25 +230,35 @@ def render_sidebar() -> tuple[str, float]:
 
     region = st.sidebar.radio(
         "Body Region",
-        options=["wrist", "elbow"],
-        format_func=lambda x: f"{'Wrist / Forearm' if x == 'wrist' else 'Elbow'}",
-        help="Select the anatomical region to analyse.",
+        options      = ["wrist", "elbow"],
+        format_func  = lambda x: "Wrist / Forearm" if x == "wrist" else "Elbow",
+        help         = "Select the anatomical region to analyse.",
     )
 
     conf = st.sidebar.slider(
-        "Confidence Threshold",
+        "YOLO Confidence Threshold",
         min_value = 0.10,
         max_value = 0.90,
-        value     = 0.35,
+        value     = 0.25,
         step      = 0.05,
-        help      = "Detections below this threshold are ignored.",
+        help      = (
+            "YOLO detections below this threshold are sent to Stage 2 classifier. "
+            "Detections above 0.5 go directly to output."
+        ),
     )
 
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("### Pipeline")
+    st.sidebar.markdown(
+        "**Stage 1** — YOLO wrist v1 (mAP50=84.3%)  \n"
+        "**Stage 2** — DenseNet-121 (AUC=0.9993)  \n"
+        "Wrist only. Elbow uses Stage 1 only."
+    )
     st.sidebar.markdown("---")
     st.sidebar.markdown("### About")
     st.sidebar.markdown(
         "Pediatric fracture detection AI assistant. "
-        "For wrist/forearm and elbow X-rays aged 0-18 years."
+        "For wrist/forearm and elbow X-rays aged 0–18 years."
     )
     st.sidebar.markdown(
         "**Not for autonomous diagnosis.** "
@@ -389,30 +281,38 @@ def render_metrics_dashboard() -> None:
     col1, col2 = st.columns(2)
 
     for col, region in zip([col1, col2], ["wrist", "elbow"]):
-        m = MODEL_METRICS[region]
+        m     = MODEL_METRICS[region]
         label = "Wrist / Forearm" if region == "wrist" else "Elbow"
 
         with col:
-            st.markdown(f"### {label} Model")
+            st.markdown(f"### {label}")
+            st.markdown("**Stage 1 — YOLO**")
 
             mc1, mc2, mc3, mc4 = st.columns(4)
-            mc1.metric("Precision",  f"{m['precision']:.1%}")
-            mc2.metric("Recall",     f"{m['recall']:.1%}")
-            mc3.metric("mAP50",      f"{m['mAP50']:.1%}")
-            mc4.metric("Inference",  m["inference"])
+            mc1.metric("Precision",  f"{m['yolo_precision']:.1%}")
+            mc2.metric("Recall",     f"{m['yolo_recall']:.1%}")
+            mc3.metric("mAP50",      f"{m['yolo_mAP50']:.1%}")
+            mc4.metric("Inference",  m["yolo_inference"])
+
+            if m["cls_accuracy"] is not None:
+                st.markdown("**Stage 2 — DenseNet-121**")
+                cc1, cc2 = st.columns(2)
+                cc1.metric("Accuracy", f"{m['cls_accuracy']:.1%}")
+                cc2.metric("AUC",      f"{m['cls_auc']:.4f}")
+            else:
+                st.caption("Stage 2 classifier not available for elbow.")
 
             st.caption(
                 f"Dataset: {m['dataset']} — {m['images']} images — "
                 f"{m['epochs']} epochs"
             )
 
-            # Training curves if available
+            # Training curves from results.csv
             csv_path = RESULTS_CSV[region]
             if csv_path.exists():
                 try:
                     df = pd.read_csv(csv_path)
                     df.columns = df.columns.str.strip()
-
                     if "metrics/mAP50(B)" in df.columns:
                         chart_data = pd.DataFrame({
                             "Epoch":     df.index + 1,
@@ -420,10 +320,9 @@ def render_metrics_dashboard() -> None:
                             "Precision": df["metrics/precision(B)"],
                             "Recall":    df["metrics/recall(B)"],
                         }).set_index("Epoch")
-
                         st.line_chart(
                             chart_data,
-                            height = 200,
+                            height              = 200,
                             use_container_width = True,
                         )
                 except Exception:
@@ -442,21 +341,19 @@ def main() -> None:
     )
     st.markdown(
         '<p class="sub-title">AI-assisted wrist and elbow fracture detection '
-        'for pediatric radiographs — Radiologist assistance tool</p>',
+        'for pediatric radiographs — 2-stage pipeline: YOLO + DenseNet-121</p>',
         unsafe_allow_html=True,
     )
 
-    # Sidebar
     region, conf = render_sidebar()
 
-    # Main layout
     upload_col, result_col = st.columns([1, 1], gap="large")
 
     with upload_col:
         st.markdown(f"### Upload X-Ray — {region.capitalize()}")
         uploaded = st.file_uploader(
             "Upload a pediatric wrist or elbow X-ray",
-            type   = ["jpg", "jpeg", "png"],
+            type             = ["jpg", "jpeg", "png"],
             label_visibility = "collapsed",
         )
 
@@ -468,14 +365,14 @@ def main() -> None:
                 st.error("Could not read image. Please upload a valid JPG or PNG.")
                 st.stop()
 
-            # Show original image (with gentle CLAHE for display)
-            display_original = apply_clahe(raw_img.copy())
+            # Display original with CLAHE enhancement
+            # _mod is the pipeline module loaded dynamically at top of file
+            display_original = _mod.apply_clahe(raw_img.copy())
             st.image(
                 cv2.cvtColor(display_original, cv2.COLOR_BGR2RGB),
-                caption = f"Input: {uploaded.name}",
+                caption             = f"Input: {uploaded.name}",
                 use_container_width = True,
             )
-
             st.markdown(
                 f"**Size:** {raw_img.shape[1]} × {raw_img.shape[0]} px  |  "
                 f"**Region:** {region.capitalize()}  |  "
@@ -486,30 +383,54 @@ def main() -> None:
         if uploaded and raw_img is not None:
             st.markdown("### Detection Result")
 
-            with st.spinner("Running fracture detection ..."):
-                annotated, report, elapsed_ms = run_inference(
-                    raw_img, region, conf
+            with st.spinner("Running 2-stage fracture detection ..."):
+                pipeline          = load_pipeline(region, conf)
+                annotated, report = pipeline.run(raw_img)
+                elapsed_ms        = report["inference_ms"]
+
+            clinical    = report["clinical_output"]
+            stage_used  = report["stage_used"]
+            cls_results = report.get("classifier_results", [])
+
+            # Stage badge
+            if stage_used == 1:
+                st.markdown(
+                    '<span class="stage-badge">⚡ Stage 1 — YOLO direct detection</span>',
+                    unsafe_allow_html=True,
+                )
+            else:
+                cls_count = len(cls_results)
+                st.markdown(
+                    f'<span class="stage-badge-2">'
+                    f'🔬 Stage 2 — DenseNet-121 verified ({cls_count} crop(s) classified)'
+                    f'</span>',
+                    unsafe_allow_html=True,
                 )
 
             # Result banner
-            clinical = report["clinical_output"]
             if clinical == "FRACTURE_DETECTED":
+                max_conf = report["max_yolo_confidence"]
+                max_cls  = report["max_classifier_prob"]
+                conf_str = (
+                    f"Classifier prob: {max_cls:.2f}"
+                    if stage_used == 2 and max_cls > 0
+                    else f"YOLO conf: {max_conf:.2f}"
+                )
                 st.markdown(
                     f'<div class="result-detected">'
                     f'⚠️ FRACTURE DETECTED<br>'
                     f'<span style="font-size:0.9rem;font-weight:400;">'
-                    f'Max confidence: {report["max_confidence"]:.2f} | '
-                    f'{len(report["detections"])} detection(s)</span>'
-                    f'</div>',
+                    f'{conf_str} | {report["detection_count"]} detection(s)'
+                    f'</span></div>',
                     unsafe_allow_html=True,
                 )
             elif clinical == "LOW_CONFIDENCE_FINDING":
                 st.markdown(
-                    f'<div class="result-low">'
-                    f'⚠️ LOW CONFIDENCE FINDING<br>'
-                    f'<span style="font-size:0.9rem;font-weight:400;">'
-                    f'Confidence below threshold — refer to radiologist</span>'
-                    f'</div>',
+                    '<div class="result-low">'
+                    '⚠️ LOW CONFIDENCE FINDING<br>'
+                    '<span style="font-size:0.9rem;font-weight:400;">'
+                    'Confidence below threshold — refer to radiologist'
+                    '</span></div>',
                     unsafe_allow_html=True,
                 )
             else:
@@ -517,8 +438,8 @@ def main() -> None:
                     '<div class="result-clear">'
                     '✓ NO FRACTURE DETECTED<br>'
                     '<span style="font-size:0.9rem;font-weight:400;">'
-                    'No fracture-related findings above threshold</span>'
-                    '</div>',
+                    'No fracture-related findings above threshold'
+                    '</span></div>',
                     unsafe_allow_html=True,
                 )
 
@@ -527,11 +448,28 @@ def main() -> None:
             # Annotated image
             st.image(
                 cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB),
-                caption = f"Result — CLAHE enhanced display | {elapsed_ms:.0f}ms inference",
+                caption             = (
+                    f"Result — CLAHE display | {elapsed_ms:.0f}ms | "
+                    f"Stage {stage_used} | "
+                    f"YOLO:{len(report['yolo_detections'])} det | "
+                    f"Classifier:{len(cls_results)} runs"
+                ),
                 use_container_width = True,
             )
 
-            # Refer to radiologist notice
+            # Classifier detail — shown when Stage 2 fired
+            if cls_results:
+                with st.expander(f"Stage 2 Classifier Details ({len(cls_results)} crops)"):
+                    for i, cr in enumerate(cls_results):
+                        verdict_color = "🔴" if cr["verdict"] == "fracture" else "🟢"
+                        st.markdown(
+                            f"**Crop {i+1}** {verdict_color}  "
+                            f"YOLO conf: `{cr['yolo_confidence']:.2f}` → "
+                            f"DenseNet prob: `{cr['classifier_prob']:.4f}` → "
+                            f"**{cr['verdict'].upper()}**"
+                        )
+
+            # Refer notice
             if report["refer_to_radiologist"]:
                 st.warning(
                     "**Refer to radiologist** — This finding requires "
@@ -547,11 +485,11 @@ def main() -> None:
                 unsafe_allow_html=True,
             )
 
-            # JSON Report expander
+            # JSON report
             with st.expander("View Full JSON Report"):
                 st.json(report)
 
-            # Download buttons
+            # Downloads
             dl_col1, dl_col2 = st.columns(2)
 
             with dl_col1:
@@ -572,22 +510,23 @@ def main() -> None:
                 )
 
         else:
-            st.info(
-                "Upload an X-ray image on the left to run fracture detection."
-            )
+            st.info("Upload an X-ray image on the left to run fracture detection.")
             st.markdown("""
             **How to use:**
             1. Select the body region in the sidebar (Wrist or Elbow)
-            2. Adjust confidence threshold if needed
+            2. Adjust YOLO confidence threshold if needed
             3. Upload a pediatric X-ray image
-            4. View the detection result and download the report
+            4. View the 2-stage detection result and download the report
+
+            **Stage 1 — YOLO** scans the full X-ray for fractures.  
+            **Stage 2 — DenseNet-121** verifies uncertain YOLO detections  
+            and catches fractures YOLO missed entirely.
 
             **Supported regions:**
-            - Wrist / Distal Forearm (ages 0-18)
-            - Elbow — Supracondylar fractures (ages 0-18)
+            - Wrist / Distal Forearm (ages 0-18) — 2-stage pipeline
+            - Elbow — Supracondylar fractures (ages 0-18) — Stage 1 only
             """)
 
-    # Metrics dashboard
     render_metrics_dashboard()
 
 
