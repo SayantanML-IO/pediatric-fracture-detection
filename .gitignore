@@ -5,7 +5,7 @@ data/
 !data/.gitkeep
 
 # -----------------------------------------------------------------------------
-# MODEL WEIGHTS — too large for git
+# MODEL WEIGHTS — too large for GitHub (use Git LFS on HF Spaces instead)
 # -----------------------------------------------------------------------------
 model_registry/**/*.pt
 model_registry/**/*.pth
@@ -45,7 +45,7 @@ build/
 .eggs/
 .venv/
 venv/
-uv.lock
+# uv.lock  # needed for Docker deployment — do not ignore
 
 # -----------------------------------------------------------------------------
 # EDITORS & OS

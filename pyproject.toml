@@ -10,12 +10,9 @@ dependencies = [
     "rich>=14.3.3",
     "scikit-learn>=1.7.2",
     "streamlit>=1.55.0",
-    "torch==2.6.0+cu124",
-    "torchvision==0.21.0+cu124",
+    "torch>=2.6.0",
+    "torchvision>=0.21.0",
     "torchxrayvision>=1.4.0",
     "tqdm>=4.66.5",
     "ultralytics>=8.4.23",
 ]
-
-[[tool.uv.index]]
-url = "https://download.pytorch.org/whl/cu124"

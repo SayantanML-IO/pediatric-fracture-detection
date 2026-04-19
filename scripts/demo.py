@@ -35,13 +35,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import sys
-import time
 from pathlib import Path
 
 import cv2
 import numpy as np
-import pandas as pd
 import streamlit as st
 
 # =============================================================================
@@ -62,49 +59,10 @@ FracturePipeline = _mod.FracturePipeline
 # =============================================================================
 
 MODEL_REGISTRY = PROJECT_ROOT / "model_registry"
-RUNS_DIR       = PROJECT_ROOT / "runs"
 OUTPUTS_DIR    = PROJECT_ROOT / "outputs"
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 (OUTPUTS_DIR / "images").mkdir(exist_ok=True)
 (OUTPUTS_DIR / "reports").mkdir(exist_ok=True)
-
-RESULTS_CSV = {
-    "wrist": RUNS_DIR / "wrist" / "wrist_v1" / "results.csv",
-    "elbow": RUNS_DIR / "elbow" / "elbow_v1" / "results.csv",
-}
-
-# =============================================================================
-# MODEL METRICS
-# =============================================================================
-
-MODEL_METRICS = {
-    "wrist": {
-        "yolo_precision": 0.856,
-        "yolo_recall":    0.752,
-        "yolo_mAP50":     0.843,
-        "yolo_mAP50_95":  0.429,
-        "cls_accuracy":   0.9896,
-        "cls_auc":        0.9993,
-        "yolo_inference": "5.0ms",
-        "cls_inference":  "~50ms",
-        "dataset":        "GRAZPEDWRI-DX + FracAtlas",
-        "images":         "21,865",
-        "epochs":         48,
-    },
-    "elbow": {
-        "yolo_precision": 0.450,
-        "yolo_recall":    0.528,
-        "yolo_mAP50":     0.442,
-        "yolo_mAP50_95":  0.198,
-        "cls_accuracy":   None,
-        "cls_auc":        None,
-        "yolo_inference": "4.8ms",
-        "cls_inference":  "N/A",
-        "dataset":        "PediaSHF-DX",
-        "images":         "10,325",
-        "epochs":         80,
-    },
-}
 
 # =============================================================================
 # PAGE CONFIG
@@ -117,95 +75,7 @@ st.set_page_config(
     initial_sidebar_state = "expanded",
 )
 
-# =============================================================================
-# CUSTOM CSS
-# =============================================================================
 
-st.markdown("""
-<style>
-    .main-title {
-        font-size: 2.2rem;
-        font-weight: 700;
-        color: inherit;
-    }
-    .sub-title {
-        font-size: 1rem;
-        color: inherit;
-        opacity: 0.7;
-        margin-top: -0.5rem;
-        margin-bottom: 1.5rem;
-    }
-    .result-detected {
-        background: #ffebee;
-        border: 2px solid #f44336;
-        border-radius: 10px;
-        padding: 1.2rem;
-        text-align: center;
-        font-size: 1.4rem;
-        font-weight: 700;
-        color: #c62828;
-    }
-    .result-clear {
-        background: #e8f5e9;
-        border: 2px solid #4caf50;
-        border-radius: 10px;
-        padding: 1.2rem;
-        text-align: center;
-        font-size: 1.4rem;
-        font-weight: 700;
-        color: #2e7d32;
-    }
-    .result-low {
-        background: #fff3e0;
-        border: 2px solid #ff9800;
-        border-radius: 10px;
-        padding: 1.2rem;
-        text-align: center;
-        font-size: 1.4rem;
-        font-weight: 700;
-        color: #e65100;
-    }
-    .stage-badge {
-        background: #e3f2fd;
-        border: 1px solid #1976d2;
-        border-radius: 6px;
-        padding: 0.4rem 0.8rem;
-        font-size: 0.85rem;
-        font-weight: 600;
-        color: #0d47a1;
-        display: inline-block;
-        margin-bottom: 0.5rem;
-    }
-    .stage-badge-2 {
-        background: #f3e5f5;
-        border: 1px solid #7b1fa2;
-        border-radius: 6px;
-        padding: 0.4rem 0.8rem;
-        font-size: 0.85rem;
-        font-weight: 600;
-        color: #4a148c;
-        display: inline-block;
-        margin-bottom: 0.5rem;
-    }
-    .disclaimer {
-        background: #fff8e1;
-        border: 1px solid #ffc107;
-        border-radius: 8px;
-        padding: 0.8rem;
-        font-size: 0.82rem;
-        color: #5d4037;
-        text-align: center;
-        margin-top: 1rem;
-    }
-    .metric-box {
-        background: #f5f7fa;
-        border-radius: 8px;
-        padding: 0.8rem 1rem;
-        border-left: 4px solid #2196F3;
-        margin-bottom: 0.5rem;
-    }
-</style>
-""", unsafe_allow_html=True)
 
 # =============================================================================
 # PIPELINE CACHE
@@ -268,65 +138,7 @@ def render_sidebar() -> tuple[str, float]:
     return region, conf
 
 
-# =============================================================================
-# METRICS DASHBOARD
-# =============================================================================
 
-def render_metrics_dashboard() -> None:
-    """Render model performance metrics for both regions."""
-    st.markdown("---")
-    st.markdown("## Model Performance")
-    st.caption("Evaluated on held-out test sets not seen during training.")
-
-    col1, col2 = st.columns(2)
-
-    for col, region in zip([col1, col2], ["wrist", "elbow"]):
-        m     = MODEL_METRICS[region]
-        label = "Wrist / Forearm" if region == "wrist" else "Elbow"
-
-        with col:
-            st.markdown(f"### {label}")
-            st.markdown("**Stage 1 — YOLO**")
-
-            mc1, mc2, mc3, mc4 = st.columns(4)
-            mc1.metric("Precision",  f"{m['yolo_precision']:.1%}")
-            mc2.metric("Recall",     f"{m['yolo_recall']:.1%}")
-            mc3.metric("mAP50",      f"{m['yolo_mAP50']:.1%}")
-            mc4.metric("Inference",  m["yolo_inference"])
-
-            if m["cls_accuracy"] is not None:
-                st.markdown("**Stage 2 — DenseNet-121**")
-                cc1, cc2 = st.columns(2)
-                cc1.metric("Accuracy", f"{m['cls_accuracy']:.1%}")
-                cc2.metric("AUC",      f"{m['cls_auc']:.4f}")
-            else:
-                st.caption("Stage 2 classifier not available for elbow.")
-
-            st.caption(
-                f"Dataset: {m['dataset']} — {m['images']} images — "
-                f"{m['epochs']} epochs"
-            )
-
-            # Training curves from results.csv
-            csv_path = RESULTS_CSV[region]
-            if csv_path.exists():
-                try:
-                    df = pd.read_csv(csv_path)
-                    df.columns = df.columns.str.strip()
-                    if "metrics/mAP50(B)" in df.columns:
-                        chart_data = pd.DataFrame({
-                            "Epoch":     df.index + 1,
-                            "mAP50":     df["metrics/mAP50(B)"],
-                            "Precision": df["metrics/precision(B)"],
-                            "Recall":    df["metrics/recall(B)"],
-                        }).set_index("Epoch")
-                        st.line_chart(
-                            chart_data,
-                            height              = 200,
-                            use_container_width = True,
-                        )
-                except Exception:
-                    pass
 
 
 # =============================================================================
@@ -335,14 +147,10 @@ def render_metrics_dashboard() -> None:
 
 def main() -> None:
     # Header
+    st.title("🦴 Pediatric Fracture Detection")
     st.markdown(
-        '<p class="main-title">🦴 Pediatric Fracture Detection</p>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        '<p class="sub-title">AI-assisted wrist and elbow fracture detection '
-        'for pediatric radiographs — 2-stage pipeline: YOLO + DenseNet-121</p>',
-        unsafe_allow_html=True,
+        "AI-assisted wrist and elbow fracture detection for pediatric radiographs — "
+        "2-stage pipeline: YOLO + DenseNet-121"
     )
 
     region, conf = render_sidebar()
@@ -394,18 +202,10 @@ def main() -> None:
 
             # Stage badge
             if stage_used == 1:
-                st.markdown(
-                    '<span class="stage-badge">⚡ Stage 1 — YOLO direct detection</span>',
-                    unsafe_allow_html=True,
-                )
+                st.info("⚡ **Stage 1** — YOLO direct detection")
             else:
                 cls_count = len(cls_results)
-                st.markdown(
-                    f'<span class="stage-badge-2">'
-                    f'🔬 Stage 2 — DenseNet-121 verified ({cls_count} crop(s) classified)'
-                    f'</span>',
-                    unsafe_allow_html=True,
-                )
+                st.info(f"🔬 **Stage 2** — DenseNet-121 verified ({cls_count} crop(s) classified)")
 
             # Result banner
             if clinical == "FRACTURE_DETECTED":
@@ -416,32 +216,11 @@ def main() -> None:
                     if stage_used == 2 and max_cls > 0
                     else f"YOLO conf: {max_conf:.2f}"
                 )
-                st.markdown(
-                    f'<div class="result-detected">'
-                    f'⚠️ FRACTURE DETECTED<br>'
-                    f'<span style="font-size:0.9rem;font-weight:400;">'
-                    f'{conf_str} | {report["detection_count"]} detection(s)'
-                    f'</span></div>',
-                    unsafe_allow_html=True,
-                )
+                st.error(f"### ⚠️ FRACTURE DETECTED\n\n{conf_str} | {report['detection_count']} detection(s)")
             elif clinical == "LOW_CONFIDENCE_FINDING":
-                st.markdown(
-                    '<div class="result-low">'
-                    '⚠️ LOW CONFIDENCE FINDING<br>'
-                    '<span style="font-size:0.9rem;font-weight:400;">'
-                    'Confidence below threshold — refer to radiologist'
-                    '</span></div>',
-                    unsafe_allow_html=True,
-                )
+                st.warning("### ⚠️ LOW CONFIDENCE FINDING\n\nConfidence below threshold — refer to radiologist")
             else:
-                st.markdown(
-                    '<div class="result-clear">'
-                    '✓ NO FRACTURE DETECTED<br>'
-                    '<span style="font-size:0.9rem;font-weight:400;">'
-                    'No fracture-related findings above threshold'
-                    '</span></div>',
-                    unsafe_allow_html=True,
-                )
+                st.success("### ✓ NO FRACTURE DETECTED\n\nNo fracture-related findings above threshold")
 
             st.markdown("<br>", unsafe_allow_html=True)
 
@@ -477,13 +256,7 @@ def main() -> None:
                 )
 
             # Disclaimer
-            st.markdown(
-                '<div class="disclaimer">'
-                'AI assistance only. Not for primary diagnosis. '
-                'All findings must be reviewed by a qualified radiologist.'
-                '</div>',
-                unsafe_allow_html=True,
-            )
+            st.caption("AI assistance only. Not for primary diagnosis. All findings must be reviewed by a qualified radiologist.")
 
             # JSON report
             with st.expander("View Full JSON Report"):
@@ -526,8 +299,6 @@ def main() -> None:
             - Wrist / Distal Forearm (ages 0-18) — 2-stage pipeline
             - Elbow — Supracondylar fractures (ages 0-18) — Stage 1 only
             """)
-
-    render_metrics_dashboard()
 
 
 if __name__ == "__main__":
